@@ -1,0 +1,18 @@
+# Virtual environment
+venv/
+
+# Environment variables
+.env
+
+# Agents (custom folder)
+.agents/
+
+# Pytest cache
+.pytest_cache/
+
+# Python cache
+__pycache__/
+
+# Project configs
+pyproject.toml
+requirements.txt
