@@ -13,6 +13,3 @@ venv/
 # Python cache
 __pycache__/
 
-# Project configs
-pyproject.toml
-requirements.txt
