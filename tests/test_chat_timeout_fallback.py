@@ -57,3 +57,68 @@ def test_chat_formats_services_in_plain_language(monkeypatch):
     assert "Integrated Site Operations" in answer
     assert "service_name:" not in answer
     assert "created_at:" not in answer
+
+
+def test_chat_returns_natural_unavailable_answer(monkeypatch):
+    def fake_generate(messages, timeout=20):
+        raise AssertionError("LLM should not be called for unavailable DB answers")
+
+    monkeypatch.setattr(
+        "app.ai.orchestrator.llm_client.generate",
+        fake_generate
+    )
+
+    answer = velloe_ai.ask("what is the revenue of an unknown company named zzznotreal")
+
+    assert "don't have enough information" in answer
+    assert "not available in the database" in answer
+    assert "VELLOE knowledge base" in answer
+
+
+def test_chat_searches_database_for_related_unknown_route(monkeypatch):
+    def fake_generate(messages, timeout=20):
+        raise AssertionError("LLM should not be called for DB search answers")
+
+    monkeypatch.setattr(
+        "app.ai.orchestrator.llm_client.generate",
+        fake_generate
+    )
+
+    answer = velloe_ai.ask("tell me about Veridian")
+
+    assert "VELLOE knowledge base" in answer
+    assert "Veridian" in answer
+
+
+def test_definition_question_returns_focused_answer(monkeypatch):
+    def fake_generate(messages, timeout=20):
+        raise AssertionError("LLM should not be called for DB definition answers")
+
+    monkeypatch.setattr(
+        "app.ai.orchestrator.llm_client.generate",
+        fake_generate
+    )
+
+    answer = velloe_ai.ask("what is Veridian AI")
+
+    assert "Veridian AI is an AI-enabled sustainability and ESG intelligence platform" in answer
+    assert "Product Portfolio" not in answer
+    assert "Products:" not in answer
+    assert "This answer is based" not in answer
+
+
+def test_definition_question_for_esg_is_concise(monkeypatch):
+    def fake_generate(messages, timeout=20):
+        raise AssertionError("LLM should not be called for DB definition answers")
+
+    monkeypatch.setattr(
+        "app.ai.orchestrator.llm_client.generate",
+        fake_generate
+    )
+
+    answer = velloe_ai.ask("what is ESG")
+
+    assert "ESG" in answer
+    assert "Product Portfolio" not in answer
+    assert "Faqs:" not in answer
+    assert "This answer is based" not in answer

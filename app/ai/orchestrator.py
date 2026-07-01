@@ -82,11 +82,14 @@ class VelloeAIOrchestrator:
 
     def format_database_answer(self, question: str, context):
         if context is None:
-            return None
+            return self.format_unavailable_answer(question)
+
+        if isinstance(context, dict) and "mode" in context:
+            return self.format_query_result(question, context)
 
         if isinstance(context, list):
             if not context:
-                return "I could not find matching data in the database."
+                return self.format_unavailable_answer(question)
 
             if all(isinstance(item, str) for item in context):
                 return "Available tables:\n" + "\n".join(
@@ -108,6 +111,132 @@ class VelloeAIOrchestrator:
             return self.format_rows([context])
 
         return str(context)
+
+    def format_query_result(self, question: str, result: dict):
+        mode = result.get("mode")
+
+        if mode == "unavailable":
+            return self.format_unavailable_answer(question)
+
+        if mode == "empty":
+            return "Please ask a question about VELLOE or its available database information."
+
+        if mode == "list_tables":
+            tables = result.get("results", [])
+            return "I can currently answer from these VELLOE database resources:\n" + "\n".join(
+                f"- {table}" for table in tables
+            )
+
+        if mode == "table":
+            rows = result.get("results", [])
+
+            if not rows:
+                return self.format_unavailable_answer(question)
+
+            return self.format_rows(rows)
+
+        if mode == "search":
+            results = result.get("results", {})
+
+            if not results:
+                return self.format_unavailable_answer(question)
+
+            return self.format_search_results(question, results)
+
+        return self.format_unavailable_answer(question)
+
+    def format_search_results(self, question: str, results: dict, max_tables=3, max_rows_per_table=3):
+        if self.is_definition_question(question):
+            best_row = self.best_search_row(question, results)
+
+            if best_row:
+                return self.format_definition_answer(best_row)
+
+        lines = [
+            "I found related information in the VELLOE knowledge base:"
+        ]
+
+        for table_name, rows in list(results.items())[:max_tables]:
+            readable_table = table_name.replace("_", " ")
+            lines.append(f"\n{readable_table.title()}:")
+
+            for row in rows[:max_rows_per_table]:
+                lines.append(f"- {self.format_row(row)}")
+
+        lines.append(
+            "\nThis answer is based only on the data currently available in the VELLOE database."
+        )
+
+        return "\n".join(lines)
+
+    def is_definition_question(self, question: str):
+        q = question.strip().lower()
+
+        return q.startswith(("what is", "what are", "who is", "define", "explain"))
+
+    def best_search_row(self, question: str, results: dict):
+        terms = db_tools.search_terms(question)
+        table_priority = {
+            "faqs": 5,
+            "products": 4,
+            "services": 4,
+            "capabilities": 3,
+            "knowledge_pages": 2,
+        }
+        best = None
+        best_score = 0
+
+        for table_name, rows in results.items():
+            for row in rows:
+                score = db_tools.match_score(row, terms) + table_priority.get(table_name, 0)
+
+                if score > best_score:
+                    best = row
+                    best_score = score
+
+        return best
+
+    def format_definition_answer(self, row: dict):
+        if row.get("question") and row.get("answer"):
+            return row.get("answer")
+
+        name = self.first_value(
+            row,
+            "product_name",
+            "service_name",
+            "capability_name",
+            "feature_name",
+            "page_title",
+            "title",
+            "metric_name",
+        )
+        description = self.first_value(
+            row,
+            "description",
+            "short_description",
+            "detailed_description",
+            "feature_description",
+            "content",
+            "challenge",
+            "answer",
+        )
+
+        if name and description:
+            return f"{name} is {self.trim_text(description, limit=420)}"
+
+        if description:
+            return self.trim_text(description, limit=420)
+
+        return self.format_row(row)
+
+    def format_unavailable_answer(self, question: str):
+        return (
+            "I don't have enough information in the current VELLOE knowledge base "
+            "to answer that confidently. The requested resource or topic is not "
+            "available in the database right now. You can ask about VELLOE services, "
+            "products, capabilities, case studies, leadership, locations, contacts, "
+            "FAQs, operational principles, performance metrics, or knowledge pages."
+        )
 
     def format_rows(self, rows, max_rows=10):
         row_count = len(rows)
@@ -309,19 +438,15 @@ class VelloeAIOrchestrator:
                 if table_name in q:
                     return db_tools.get_table_data(table_name)
 
-            # ------------------------
-            # COMPANY
-            # ------------------------
             if any(word in q for word in [
-                "company",
-                "about",
-                "velloe",
-                "mission",
-                "vision"
+                "revenue",
+                "profit",
+                "turnover",
+                "valuation",
+                "stock",
+                "share price"
             ]):
-                return self.serialize_model(
-                    company_service.get_company_profile(db)
-                )
+                return db_tools.query(question)
 
             # ------------------------
             # SERVICES
@@ -477,11 +602,22 @@ class VelloeAIOrchestrator:
                 )
 
             # ------------------------
+            # COMPANY
+            # ------------------------
+            if any(word in q for word in [
+                "company",
+                "velloe",
+                "mission",
+                "vision"
+            ]) or "about velloe" in q:
+                return self.serialize_model(
+                    company_service.get_company_profile(db)
+                )
+
+            # ------------------------
             # DEFAULT
             # ------------------------
-            return self.serialize_model(
-                company_service.get_company_profile(db)
-            )
+            return db_tools.query(question)
 
     # ---------------------------------------------------
     # RESPONSE PARSER
