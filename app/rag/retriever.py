@@ -1,22 +1,4 @@
-from app.rag.embeddings import embedding_service
-from app.rag.vector_store import vector_store
+from app.rag.hybrid_retriever import HybridRetriever, hybrid_retriever
 
 
-class Retriever:
-
-    def search(self, db, query: str):
-
-        query_embedding = embedding_service.get_embedding(query)
-
-        results = vector_store.search(db, query_embedding)
-
-        return [
-            {
-                "content": r[0],
-                "metadata": r[1]
-            }
-            for r in results
-        ]
-
-
-retriever = Retriever()
+__all__ = ["HybridRetriever", "hybrid_retriever"]

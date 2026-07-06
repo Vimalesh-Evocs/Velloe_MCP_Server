@@ -13,6 +13,7 @@ from app.services.intelligence_service import intelligence_service
 from app.repositories.capability_repository import capability_repository
 from app.repositories.leadership_repository import leadership_repository
 from app.mcp.db_tools import TABLE_MAP, db_tools
+from app.rag.local_knowledge import local_knowledge
 
 
 class VelloeAIOrchestrator:
@@ -38,9 +39,18 @@ class VelloeAIOrchestrator:
 
         chat_memory.add("user", question)
 
-        context = self.execute_tool(question)
+        try:
+            context = self.execute_tool(question)
+        except Exception:
+            context = None
 
         answer = self.format_database_answer(question, context)
+
+        if answer:
+            chat_memory.add("assistant", answer)
+            return answer
+
+        answer = local_knowledge.answer(question)
 
         if answer:
             chat_memory.add("assistant", answer)
@@ -85,6 +95,12 @@ class VelloeAIOrchestrator:
             return self.format_unavailable_answer(question)
 
         if isinstance(context, dict) and "mode" in context:
+            if context.get("mode") == "offerings_table":
+                return self.format_offerings_table(context)
+
+            if context.get("mode") == "offerings_summary":
+                return self.format_offerings_summary(context)
+
             return self.format_query_result(question, context)
 
         if isinstance(context, list):
@@ -230,6 +246,11 @@ class VelloeAIOrchestrator:
         return self.format_row(row)
 
     def format_unavailable_answer(self, question: str):
+        web_answer = local_knowledge.answer(question)
+
+        if web_answer:
+            return web_answer
+
         return (
             "I don't have enough information in the current VELLOE knowledge base "
             "to answer that confidently. The requested resource or topic is not "
@@ -237,6 +258,71 @@ class VelloeAIOrchestrator:
             "products, capabilities, case studies, leadership, locations, contacts, "
             "FAQs, operational principles, performance metrics, or knowledge pages."
         )
+
+    def format_offerings_table(self, context: dict):
+        rows = context.get("rows", [])
+
+        if not rows:
+            return self.format_unavailable_answer(context.get("question", ""))
+
+        lines = [
+            "Here are VELLOE products and services with the technologies/capabilities used:",
+            "",
+            "| Type | Name | Description | Technologies / Capabilities Used |",
+            "|---|---|---|---|",
+        ]
+
+        for row in rows:
+            lines.append(
+                "| {type} | {name} | {description} | {technologies} |".format(
+                    type=self.escape_table_cell(row.get("type", "")),
+                    name=self.escape_table_cell(row.get("name", "")),
+                    description=self.escape_table_cell(
+                        self.trim_text(row.get("description", ""), limit=180)
+                    ),
+                    technologies=self.escape_table_cell(row.get("technologies", "")),
+                )
+            )
+
+        lines.append("")
+        lines.append(
+            "Note: technologies are taken from explicit product features, service capabilities, "
+            "and technology terms present in the VELLOE knowledge base."
+        )
+
+        return "\n".join(lines)
+
+    def format_offerings_summary(self, context: dict):
+        rows = context.get("rows", [])
+
+        products = [row for row in rows if row.get("type") == "Product"]
+        services = [row for row in rows if row.get("type") == "Service"]
+
+        if not products and not services:
+            return self.format_unavailable_answer(context.get("question", ""))
+
+        lines = ["Here are VELLOE products along with services:"]
+
+        if products:
+            lines.append("\nProducts:")
+            for index, product in enumerate(products, start=1):
+                lines.append(
+                    f"{index}. {product.get('name')} - "
+                    f"{self.trim_text(product.get('description', ''), limit=220)}"
+                )
+
+        if services:
+            lines.append("\nServices:")
+            for index, service in enumerate(services, start=1):
+                lines.append(
+                    f"{index}. {service.get('name')} - "
+                    f"{self.trim_text(service.get('description', ''), limit=220)}"
+                )
+
+        return "\n".join(lines)
+
+    def escape_table_cell(self, value):
+        return str(value or "-").replace("|", "\\|").replace("\n", " ")
 
     def format_rows(self, rows, max_rows=10):
         row_count = len(rows)
@@ -422,6 +508,181 @@ class VelloeAIOrchestrator:
 
         return text[: limit - 3].rstrip() + "..."
 
+    def is_offerings_table_question(self, question: str):
+        q = question.lower()
+        wants_table = "table" in q or "tabular" in q
+        asks_offerings = (
+            ("product" in q or "products" in q)
+            and ("service" in q or "services" in q)
+        )
+        asks_technology = any(
+            word in q
+            for word in [
+                "technology",
+                "technologies",
+                "tech",
+                "tools",
+                "platform",
+                "capabilities",
+            ]
+        )
+
+        return wants_table and asks_offerings and asks_technology
+
+    def is_combined_offerings_question(self, question: str):
+        q = question.lower()
+        normalized = (
+            q.replace("anolg", "along")
+            .replace("alongwith", "along with")
+            .replace("products", "product")
+            .replace("services", "service")
+        )
+
+        asks_product = "product" in normalized
+        asks_service = "service" in normalized
+        asks_combined = any(
+            phrase in normalized
+            for phrase in [
+                "along with",
+                "with product",
+                "with service",
+                "and product",
+                "and service",
+                "product service",
+                "service product",
+            ]
+        )
+
+        return asks_product and asks_service and asks_combined
+
+    def build_offerings_table_context(self, db, question: str):
+        products = self.serialize_models(product_service.get_all_products(db))
+        services = self.serialize_models(service_service.get_all_services(db))
+
+        try:
+            features = db_tools.get_table_data("product_features")
+        except Exception:
+            features = []
+
+        try:
+            capabilities = db_tools.get_table_data("capabilities")
+        except Exception:
+            capabilities = []
+
+        rows = []
+
+        for product in products:
+            product_id = product.get("id")
+            related_features = [
+                feature
+                for feature in features
+                if feature.get("product_id") == product_id
+            ]
+            feature_names = [
+                feature.get("feature_name")
+                for feature in related_features
+                if feature.get("feature_name")
+            ]
+            technology_terms = self.infer_technologies(
+                " ".join(
+                    [
+                        product.get("product_name", ""),
+                        product.get("category", ""),
+                        product.get("description", ""),
+                        product.get("business_problem", ""),
+                        product.get("target_users", ""),
+                        " ".join(
+                            feature.get("feature_description", "")
+                            for feature in related_features
+                        ),
+                    ]
+                )
+            )
+
+            rows.append({
+                "type": "Product",
+                "name": product.get("product_name"),
+                "description": product.get("description") or product.get("business_problem"),
+                "technologies": self.join_terms(feature_names + technology_terms),
+            })
+
+        for service in services:
+            service_id = service.get("id")
+            related_capabilities = [
+                capability
+                for capability in capabilities
+                if capability.get("service_id") == service_id
+            ]
+            capability_names = [
+                capability.get("capability_name")
+                for capability in related_capabilities
+                if capability.get("capability_name")
+            ]
+            technology_terms = self.infer_technologies(
+                " ".join(
+                    [
+                        service.get("service_name", ""),
+                        service.get("short_description", ""),
+                        service.get("detailed_description", ""),
+                        service.get("business_value", ""),
+                        " ".join(
+                            capability.get("description", "")
+                            for capability in related_capabilities
+                        ),
+                    ]
+                )
+            )
+
+            rows.append({
+                "type": "Service",
+                "name": service.get("service_name"),
+                "description": service.get("detailed_description") or service.get("short_description"),
+                "technologies": self.join_terms(capability_names + technology_terms),
+            })
+
+        return {
+            "mode": "offerings_table",
+            "question": question,
+            "rows": rows,
+        }
+
+    def build_offerings_summary_context(self, db, question: str):
+        context = self.build_offerings_table_context(db, question)
+        context["mode"] = "offerings_summary"
+        return context
+
+    def infer_technologies(self, text: str):
+        normalized = text.lower()
+        technology_map = {
+            "AI / Machine Learning": [" ai ", "artificial intelligence", "machine learning", "intelligence"],
+            "Data Analytics": ["analytics", "data", "metrics", "reporting", "insight"],
+            "Automation": ["automation", "automated", "workflow"],
+            "Cloud / Infrastructure": ["cloud", "infrastructure", "site operations", "enterprise architecture"],
+            "Cybersecurity": ["cyber", "security", "risk"],
+            "ESG / Sustainability Tech": ["esg", "sustainability", "environmental", "ehs"],
+            "Governance Platforms": ["governance", "compliance", "regulatory"],
+            "Workforce Platforms": ["workforce", "talent", "planning"],
+        }
+
+        padded = f" {normalized} "
+        return [
+            technology
+            for technology, keywords in technology_map.items()
+            if any(keyword in padded for keyword in keywords)
+        ]
+
+    def join_terms(self, terms):
+        cleaned = []
+
+        for term in terms:
+            if not term:
+                continue
+            value = str(term).strip()
+            if value and value not in cleaned:
+                cleaned.append(value)
+
+        return ", ".join(cleaned) if cleaned else "Not specified in available data"
+
     # ---------------------------------------------------
     # ROUTER
     # ---------------------------------------------------
@@ -430,6 +691,12 @@ class VelloeAIOrchestrator:
         q = question.lower()
 
         with get_db() as db:
+
+            if self.is_offerings_table_question(question):
+                return self.build_offerings_table_context(db, question)
+
+            if self.is_combined_offerings_question(question):
+                return self.build_offerings_summary_context(db, question)
 
             if any(word in q for word in ["all tables", "list tables"]):
                 return list(TABLE_MAP.keys())

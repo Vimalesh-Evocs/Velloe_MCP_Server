@@ -2,6 +2,9 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from app.ai.orchestrator import velloe_ai
 from app.mcp.db_tools import TABLE_MAP, db_tools
+from app.rag.local_knowledge import local_knowledge
+from app.rag.vector_store import vector_store
+from app.sync.sync_service import website_sync_service
 
 router = APIRouter()
 
@@ -15,6 +18,11 @@ class ChatRequest(BaseModel):
 
 class QueryRequest(BaseModel):
     query: str
+
+
+class ScrapeRequest(BaseModel):
+    refresh: bool = True
+    rebuild: bool = False
 
 
 # -----------------------------
@@ -38,6 +46,33 @@ def chat(request: ChatRequest):
             "question": request.question,
             "answer": f"Server error: {str(e)}"
         }
+
+
+@router.post("/scrape")
+def scrape_website(request: ScrapeRequest):
+    if not request.refresh:
+        pages = local_knowledge.load_pages()
+        return {
+            "status": "success",
+            "message": "Current VELLOE knowledge cache loaded.",
+            "pages": len(pages),
+            "vector_store": vector_store.status(),
+        }
+
+    if request.rebuild:
+        return local_knowledge.refresh()
+
+    return website_sync_service.sync_website()
+
+
+@router.get("/knowledge/status")
+def knowledge_status():
+    pages = local_knowledge.load_pages()
+    return {
+        "status": "success",
+        "pages": len(pages),
+        "vector_store": vector_store.status(),
+    }
 
 
 @router.get("/tables")

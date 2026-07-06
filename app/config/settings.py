@@ -13,6 +13,12 @@ class Settings(BaseSettings):
     APP_VERSION: str
 
     DEBUG: bool = False
+    EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
+    EMBEDDING_BACKEND: str = "auto"
+    FALLBACK_EMBEDDING_DIMENSION: int = 128
+    QDRANT_HOST: str = "localhost"
+    QDRANT_PORT: int = 6333
+    QDRANT_COLLECTION: str = "velloe_knowledge"
 
     @field_validator("DEBUG", mode="before")
     @classmethod

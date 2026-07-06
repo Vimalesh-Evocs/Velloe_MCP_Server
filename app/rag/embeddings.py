@@ -1,19 +1,9 @@
-import requests
+from app.rag.embedder import embedding_generator
 
 
 class EmbeddingService:
-
     def get_embedding(self, text: str):
-
-        response = requests.post(
-            "http://localhost:11434/api/embeddings",
-            json={
-                "model": "nomic-embed-text",
-                "prompt": text
-            }
-        )
-
-        return response.json()["embedding"]
+        return embedding_generator.embed(text)
 
 
 embedding_service = EmbeddingService()

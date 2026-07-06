@@ -122,3 +122,41 @@ def test_definition_question_for_esg_is_concise(monkeypatch):
     assert "Product Portfolio" not in answer
     assert "Faqs:" not in answer
     assert "This answer is based" not in answer
+
+
+def test_products_services_technologies_are_returned_as_table(monkeypatch):
+    def fake_generate(messages, timeout=20):
+        raise AssertionError("LLM should not be called for DB table answers")
+
+    monkeypatch.setattr(
+        "app.ai.orchestrator.llm_client.generate",
+        fake_generate
+    )
+
+    answer = velloe_ai.ask(
+        "give product and services along with technologies used in table format"
+    )
+
+    assert "| Type | Name | Description | Technologies / Capabilities Used |" in answer
+    assert "| Product |" in answer
+    assert "| Service |" in answer
+    assert "Clarus" in answer
+    assert "Integrated Site Operations" in answer
+    assert "AI / Machine Learning" in answer
+
+
+def test_services_along_with_product_returns_both_sections(monkeypatch):
+    def fake_generate(messages, timeout=20):
+        raise AssertionError("LLM should not be called for combined DB answers")
+
+    monkeypatch.setattr(
+        "app.ai.orchestrator.llm_client.generate",
+        fake_generate
+    )
+
+    answer = velloe_ai.ask("give me services anolg with product")
+
+    assert "Products:" in answer
+    assert "Services:" in answer
+    assert "Clarus" in answer
+    assert "Integrated Site Operations" in answer
