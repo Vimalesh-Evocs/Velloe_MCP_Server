@@ -1,6 +1,9 @@
+from app.ai.agents import formatter_agent, planner_agent, reasoning_agent, retrieval_agent, supervisor_agent, validation_agent
+from app.ai.context_builder import context_builder
 from app.ai.llm_client import llm_client
+from app.ai.planner import query_planner
 from app.ai.prompts import SYSTEM_PROMPT
-
+from app.ai.response_validator import response_validator
 from app.memory.chat_memory import chat_memory
 from app.utils.db_helper import get_db
 
@@ -14,6 +17,7 @@ from app.repositories.capability_repository import capability_repository
 from app.repositories.leadership_repository import leadership_repository
 from app.mcp.db_tools import TABLE_MAP, db_tools
 from app.rag.local_knowledge import local_knowledge
+from app.graph.knowledge_graph import knowledge_graph
 
 
 class VelloeAIOrchestrator:
@@ -38,15 +42,31 @@ class VelloeAIOrchestrator:
     def ask(self, question: str):
 
         chat_memory.add("user", question)
+        supervisor_agent.handle(question)
+        planner_agent.handle(question)
+        retrieval_agent.handle(question)
 
         try:
             context = self.execute_tool(question)
         except Exception:
             context = None
 
-        answer = self.format_database_answer(question, context)
+        plan = query_planner.plan(question)
+        entities = query_planner.detect_entities(question)
+        graph_context = [knowledge_graph.related_tables(task.table) for task in plan if task.table]
+        memory_context = [entry["content"] for entry in chat_memory.get() if entry.get("content")]
+        built_context = context_builder.build(
+            question,
+            structured_context=context,
+            semantic_context=local_knowledge.search(question, limit=3),
+            graph_context=graph_context,
+            memory_context=memory_context,
+        )
 
-        if answer:
+        answer = self.format_database_answer(question, context)
+        validation = response_validator.validate(question, answer, context)
+
+        if answer and validation["valid"]:
             chat_memory.add("assistant", answer)
             return answer
 
@@ -56,6 +76,7 @@ class VelloeAIOrchestrator:
             chat_memory.add("assistant", answer)
             return answer
 
+        reasoning_agent.handle(question, built_context)
         history = chat_memory.get()
 
         messages = [
@@ -65,7 +86,7 @@ class VelloeAIOrchestrator:
             },
             {
                 "role": "system",
-                "content": f"Database Context:\n{context}"
+                "content": f"Retrieval Plan:\n{plan}\nEntities:\n{entities}\nContext:\n{built_context['combined_context']}"
             }
         ]
 
@@ -86,6 +107,12 @@ class VelloeAIOrchestrator:
         if not answer or answer.startswith("LLM Error:"):
             answer = self.format_database_answer(question, context)
 
+        validation = response_validator.validate(question, answer, context)
+        if not validation["valid"] and validation["should_retry"]:
+            answer = self.format_database_answer(question, context)
+
+        validation_agent.handle(question, answer)
+        formatter_agent.handle(question, answer)
         chat_memory.add("assistant", answer)
 
         return answer

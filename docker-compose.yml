@@ -1,16 +1,13 @@
-version: "3.9"
-
 services:
 
   postgres:
     image: postgres:16
     container_name: velloe_postgres
-
     restart: unless-stopped
 
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: 123456
       POSTGRES_DB: velloe_mcp
 
     ports:
@@ -21,9 +18,7 @@ services:
 
   qdrant:
     image: qdrant/qdrant:latest
-
     container_name: velloe_qdrant
-
     restart: unless-stopped
 
     ports:
@@ -35,9 +30,7 @@ services:
 
   ollama:
     image: ollama/ollama:latest
-
     container_name: velloe_ollama
-
     restart: unless-stopped
 
     ports:
@@ -47,9 +40,6 @@ services:
       - ollama_data:/root/.ollama
 
 volumes:
-
   postgres_data:
-
   qdrant_data:
-
   ollama_data:

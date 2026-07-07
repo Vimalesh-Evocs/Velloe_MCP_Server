@@ -43,9 +43,29 @@ class KnowledgeGraph:
             "faqs"
         ]
 
+        self.graph["metrics"] = ["products", "services", "case_studies"]
+        self.graph["capabilities"] = ["services", "products"]
+
     def related_tables(self, table):
 
         return self.graph.get(table, [])
+
+    def expand_context(self, table: str, depth: int = 1) -> list[str]:
+        visited: set[str] = set()
+        queue = [table]
+        expanded: list[str] = []
+
+        while queue and depth > 0:
+            node = queue.pop()
+            if node in visited:
+                continue
+            visited.add(node)
+            neighbors = self.related_tables(node)
+            expanded.extend(neighbors)
+            queue.extend(neighbors)
+            depth -= 1
+
+        return sorted(set(expanded))
 
 
 knowledge_graph = KnowledgeGraph()
